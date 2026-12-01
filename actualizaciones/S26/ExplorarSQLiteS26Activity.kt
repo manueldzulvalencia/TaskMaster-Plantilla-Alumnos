@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -148,46 +149,84 @@ class ExplorarSQLiteS26Activity : AppCompatActivity() {
             }
             addCard(selector)
 
-            // Registros: tarjetas independientes con nombres de columna y valores legibles.
+            // Tabla relacional: encabezados y registros alineados, solo lectura.
+            // Los nombres y tipos proceden de PRAGMA table_info, sin asumir un esquema fijo.
             val records = helper.registros(selected)
             val columns = helper.columnas(selected)
             val detail = card()
-            val header = row()
-            header.addView(txt(nombre(selected), 19f, EstiloS24.texto, true),
+            val titleRow = row()
+            titleRow.addView(txt("Tabla: $selected", 18f, EstiloS24.texto, true),
                 LinearLayout.LayoutParams(0, -2, 1f))
-            header.addView(txt("${records.size} registros", 12f, primary, true))
-            detail.addView(header)
-            detail.addView(txt("${columns.size} campos · Solo lectura", 12f, secondary).apply {
-                setPadding(0, dp(5), 0, dp(14))
+            titleRow.addView(txt("${records.size} filas", 12f, primary, true))
+            detail.addView(titleRow)
+            detail.addView(txt("Desliza horizontalmente para ver todas las columnas.", 12f, secondary).apply {
+                setPadding(0, dp(6), 0, dp(12))
             })
-            if (records.isEmpty()) {
-                val empty = txt("Todavía no hay registros en esta tabla. Agrega uno desde su CRUD.", 14f, secondary)
-                empty.setPadding(dp(12), dp(14), dp(12), dp(14))
-                empty.background = EstiloS24.forma(this, EstiloS24.fondo, 12)
-                detail.addView(empty)
+
+            if (columns.isEmpty()) {
+                detail.addView(txt("No se encontraron columnas para esta tabla.", 14f, secondary))
             } else {
-                for ((index, record) in records.take(40).withIndex()) {
-                    val item = col().apply {
-                        background = EstiloS24.forma(this@ExplorarSQLiteS26Activity,
-                            Color.rgb(247, 249, 253), 12, Color.rgb(231, 236, 245))
-                        setPadding(dp(13), dp(12), dp(13), dp(12))
+                val table = col()
+                val colWidths = columns.map { column ->
+                    when {
+                        column.pk -> dp(76)
+                        column.nombre.equals(relation.columnaHija, ignoreCase = true) && selected == relation.hija -> dp(155)
+                        column.nombre.length > 14 -> dp(190)
+                        else -> dp(155)
                     }
-                    item.addView(txt("REGISTRO ${index + 1}", 11f, primary, true).apply {
-                        letterSpacing = 0.07f
-                        setPadding(0, 0, 0, dp(8))
-                    })
-                    for ((i, column) in columns.withIndex()) {
-                        val field = row().apply { setPadding(0, dp(4), 0, dp(4)) }
-                        field.addView(txt(nombre(column.nombre), 12f, secondary),
-                            LinearLayout.LayoutParams(dp(104), -2))
-                        field.addView(txt(record[column.nombre]?.toString() ?: "—", 14f,
-                            EstiloS24.texto, i == 0), LinearLayout.LayoutParams(0, -2, 1f))
-                        item.addView(field)
-                    }
-                    detail.addView(item, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
                 }
-                if (records.size > 40) detail.addView(txt(
-                    "Se muestran 40 de ${records.size} registros.", 12f, secondary))
+                val tableWidth = colWidths.sum()
+                val heading = row().apply {
+                    background = EstiloS24.forma(this@ExplorarSQLiteS26Activity, primary, 10)
+                }
+                for ((index, column) in columns.withIndex()) {
+                    val marker = when {
+                        column.pk -> "  PK"
+                        selected == relation.hija && column.nombre == relation.columnaHija -> "  FK"
+                        else -> ""
+                    }
+                    heading.addView(txt(column.nombre + marker, 12f,
+                        EstiloS24.contraste(primary), true).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(12), dp(12), dp(8), dp(12))
+                    }, LinearLayout.LayoutParams(colWidths[index], -2))
+                }
+                table.addView(heading, LinearLayout.LayoutParams(tableWidth, -2))
+
+                if (records.isEmpty()) {
+                    table.addView(txt("Sin registros. Añade información desde el CRUD.", 13f, secondary).apply {
+                        setPadding(dp(12), dp(16), dp(12), dp(16))
+                    }, LinearLayout.LayoutParams(tableWidth, -2))
+                } else {
+                    for ((rowIndex, record) in records.take(40).withIndex()) {
+                        val recordRow = row().apply {
+                            setBackgroundColor(if (rowIndex % 2 == 0) Color.WHITE else Color.rgb(245, 247, 252))
+                            gravity = Gravity.TOP
+                            minimumHeight = dp(46)
+                        }
+                        for ((colIndex, column) in columns.withIndex()) {
+                            val value = record[column.nombre]?.toString() ?: "—"
+                            recordRow.addView(txt(value, 13f, EstiloS24.texto, column.pk).apply {
+                                setPadding(dp(12), dp(12), dp(8), dp(12))
+                            }, LinearLayout.LayoutParams(colWidths[colIndex], -2))
+                        }
+                        table.addView(recordRow, LinearLayout.LayoutParams(tableWidth, -2))
+                        table.addView(divider(), LinearLayout.LayoutParams(tableWidth, dp(1)))
+                    }
+                    if (records.size > 40) table.addView(txt(
+                        "Mostrando 40 de ${records.size} registros.", 12f, secondary).apply {
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }, LinearLayout.LayoutParams(tableWidth, -2))
+                }
+                val horizontal = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = true
+                    isFillViewport = false
+                    addView(table, android.widget.FrameLayout.LayoutParams(tableWidth, -2))
+                }
+                detail.addView(horizontal, LinearLayout.LayoutParams(-1, -2))
+                detail.addView(txt("PK: clave primaria  ·  FK: clave foránea", 11f, secondary).apply {
+                    setPadding(0, dp(12), 0, 0)
+                })
             }
             addCard(detail)
             cuerpo.addView(txt("SQLite · taskmaster_s24.db · Consulta de solo lectura", 11f, secondary).apply {
