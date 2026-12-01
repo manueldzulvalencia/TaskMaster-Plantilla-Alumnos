@@ -6,6 +6,9 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
@@ -16,6 +19,7 @@ class ExplorarSQLiteS26Activity : AppCompatActivity() {
     private lateinit var cuerpo: LinearLayout
     private lateinit var helper: BaseDatosS24Helper
     private var tablaActual: String? = null
+    private var mostrarJoin = false
 
     private fun dp(n: Int): Int = (resources.displayMetrics.density * n).toInt()
     private fun nombre(t: String) = t.replace('_', ' ').replaceFirstChar { it.uppercase() }
@@ -76,6 +80,91 @@ class ExplorarSQLiteS26Activity : AppCompatActivity() {
         mostrar()
     }
 
+    /** INNER JOIN real: reconoce la clave foránea de S23 sin nombres de tabla fijos. */
+    private fun vistaJoin(relacion: RelacionS24, primary: Int, secondary: Int): LinearLayout {
+        val panel = card()
+        panel.addView(txt("Registros relacionados · INNER JOIN", 17f, EstiloS24.texto, true))
+        panel.addView(txt("Relaciona ${nombre(relacion.padre)} con ${nombre(relacion.hija)} usando " +
+            "${relacion.hija}.${relacion.columnaHija} = ${relacion.padre}.${relacion.columnaPadre}.",
+            12f, secondary).apply { setPadding(0, dp(6), 0, dp(10)) })
+
+        val parentCols = helper.columnas(relacion.padre)
+        val childCols = helper.columnas(relacion.hija)
+        val allCols = parentCols.map { Triple(relacion.padre, "p", it) } +
+            childCols.map { Triple(relacion.hija, "h", it) }
+        val p = helper.seguro(relacion.padre)
+        val h = helper.seguro(relacion.hija)
+        val pk = helper.seguro(relacion.columnaPadre)
+        val fk = helper.seguro(relacion.columnaHija)
+        val fromClause = "FROM \"$p\" AS p INNER JOIN \"$h\" AS h " +
+            "ON p.\"$pk\" = h.\"$fk\""
+        val db = helper.readableDatabase
+        val count = db.rawQuery("SELECT COUNT(*) $fromClause", null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+        panel.addView(txt("$count relaciones encontradas · Solo lectura", 12f, primary, true).apply {
+            setPadding(0, 0, 0, dp(10))
+        })
+        if (allCols.isEmpty()) return panel
+
+        val widths = allCols.map { dp(if (it.third.pk) 118 else 178) }
+        val totalWidth = widths.sum()
+        val grid = col()
+        val heading = row().apply {
+            background = EstiloS24.forma(this@ExplorarSQLiteS26Activity, primary, 10)
+        }
+        for ((i, meta) in allCols.withIndex()) {
+            val (tabla, _, column) = meta
+            val role = when {
+                column.pk -> " · PK"
+                tabla == relacion.hija && column.nombre == relacion.columnaHija -> " · FK"
+                else -> ""
+            }
+            heading.addView(txt("${nombre(tabla)}\n${column.nombre}$role", 12f,
+                EstiloS24.contraste(primary), true).apply {
+                setPadding(dp(10), dp(10), dp(8), dp(10))
+            }, LinearLayout.LayoutParams(widths[i], -2))
+        }
+        grid.addView(heading, LinearLayout.LayoutParams(totalWidth, -2))
+        if (count == 0) {
+            grid.addView(txt("Sin coincidencias entre las tablas. Registra datos vinculados desde el CRUD.",
+                13f, secondary).apply { setPadding(dp(12), dp(16), dp(12), dp(16)) },
+                LinearLayout.LayoutParams(totalWidth, -2))
+        } else {
+            val fields = allCols.map { (tabla, alias, col) ->
+                "$alias.\"${helper.seguro(col.nombre)}\""
+            }.joinToString(", ")
+            val sql = "SELECT $fields $fromClause ORDER BY p.\"$pk\", h.\"${helper.seguro(childCols.first { it.pk }.nombre)}\" LIMIT 40"
+            db.rawQuery(sql, null).use { cursor ->
+                var index = 0
+                while (cursor.moveToNext()) {
+                    val recordRow = row().apply {
+                        gravity = Gravity.TOP
+                        setBackgroundColor(if (index % 2 == 0) Color.WHITE else Color.rgb(245, 247, 252))
+                    }
+                    for (i in allCols.indices) {
+                        val value = if (cursor.isNull(i)) "—" else cursor.getString(i)
+                        recordRow.addView(txt(value, 13f, EstiloS24.texto, allCols[i].third.pk).apply {
+                            setPadding(dp(10), dp(12), dp(8), dp(12))
+                        }, LinearLayout.LayoutParams(widths[i], -2))
+                    }
+                    grid.addView(recordRow, LinearLayout.LayoutParams(totalWidth, -2))
+                    grid.addView(divider(), LinearLayout.LayoutParams(totalWidth, dp(1)))
+                    index++
+                }
+            }
+        }
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = true
+            addView(grid, android.widget.FrameLayout.LayoutParams(totalWidth, -2))
+        }, LinearLayout.LayoutParams(-1, -2))
+        if (count > 40) panel.addView(txt("Mostrando las primeras 40 de $count relaciones.",
+            12f, secondary).apply { setPadding(0, dp(10), 0, 0) })
+        panel.addView(txt("PK: clave primaria · FK: clave foránea · Desliza horizontalmente.",
+            11f, secondary).apply { setPadding(0, dp(10), 0, 0) })
+        return panel
+    }
+
     private fun mostrar() {
         cuerpo.removeAllViews()
         val primary = EstiloS24.primario(this)
@@ -121,33 +210,48 @@ class ExplorarSQLiteS26Activity : AppCompatActivity() {
             }
             addCard(overview)
 
-            // Selector de tablas: controles de aspecto táctil y estado seleccionado.
+            // Selector compacto: las dos tablas del alumno y la relación INNER JOIN.
             val selected = tablaActual?.takeIf { it in tablas } ?: relation.padre
             val selector = card()
-            selector.addView(txt("Selecciona una tabla", 17f, EstiloS24.texto, true))
-            selector.addView(txt("Elige cuál deseas consultar.", 12f, secondary).apply {
+            selector.addView(txt("Seleccionar vista", 17f, EstiloS24.texto, true))
+            selector.addView(txt("Consulta una tabla o sus registros relacionados.", 12f, secondary).apply {
                 setPadding(0, dp(4), 0, dp(12))
             })
-            for (t in tablas) {
-                val active = t == selected
-                val item = row().apply {
-                    background = EstiloS24.forma(this@ExplorarSQLiteS26Activity,
-                        if (active) EstiloS24.suave(primary) else Color.rgb(247, 249, 252), 12,
-                        if (active) primary else Color.rgb(227, 233, 241))
-                    setPadding(dp(13), dp(13), dp(12), dp(13))
-                    isClickable = true
-                    isFocusable = true
-                    contentDescription = "Consultar tabla ${nombre(t)}"
-                    setOnClickListener { tablaActual = t; mostrar() }
+            val opciones = tablas.map { nombre(it) } + "Relación entre tablas (INNER JOIN)"
+            val spinner = Spinner(this).apply {
+                background = EstiloS24.forma(this@ExplorarSQLiteS26Activity,
+                    EstiloS24.suave(primary), 12, primary)
+                minimumHeight = dp(50)
+                contentDescription = "Seleccionar tabla o relación INNER JOIN"
+                adapter = ArrayAdapter(this@ExplorarSQLiteS26Activity,
+                    android.R.layout.simple_spinner_item, opciones).also {
+                    it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
                 }
-                val label = col()
-                label.addView(txt(nombre(t), 15f, EstiloS24.texto, true))
-                label.addView(txt("${totals[t] ?: 0} registros", 12f, secondary))
-                item.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
-                item.addView(txt(if (active) "✓" else "›", 22f, primary, true))
-                selector.addView(item, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+                setSelection(if (mostrarJoin) tablas.size else tablas.indexOf(selected), false)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        val joinElegido = position == tablas.size
+                        val tablaElegida = if (joinElegido) selected else tablas[position]
+                        if (mostrarJoin != joinElegido || (!joinElegido && tablaActual != tablaElegida)) {
+                            mostrarJoin = joinElegido
+                            tablaActual = tablaElegida
+                            mostrar()
+                        }
+                    }
+                }
             }
+            selector.addView(spinner, LinearLayout.LayoutParams(-1, dp(52)))
             addCard(selector)
+
+            if (mostrarJoin) {
+                addCard(vistaJoin(relation, primary, secondary))
+                cuerpo.addView(txt("SQLite · taskmaster_s24.db · Consulta de solo lectura", 11f, secondary).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(4), 0, dp(4))
+                })
+                return
+            }
 
             // Tabla relacional: encabezados y registros alineados, solo lectura.
             // Los nombres y tipos proceden de PRAGMA table_info, sin asumir un esquema fijo.
