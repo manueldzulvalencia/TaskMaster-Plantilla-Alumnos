@@ -4,66 +4,70 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
-/** Visor de solo lectura de la MISMA base de datos usada por los CRUD de S24. */
+/** S26: explorador de solo lectura, visualmente coherente con S24 y el color S20. */
 class ExplorarSQLiteS26Activity : AppCompatActivity() {
     private lateinit var cuerpo: LinearLayout
     private lateinit var helper: BaseDatosS24Helper
     private var tablaActual: String? = null
-    private fun dp(n: Int) = (resources.displayMetrics.density * n).toInt()
-    private fun etiqueta(s: String, tam: Float = 15f, color: Int = EstiloS24.texto, negrita: Boolean = false) =
+
+    private fun dp(n: Int): Int = (resources.displayMetrics.density * n).toInt()
+    private fun nombre(t: String) = t.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    private fun txt(s: String, size: Float = 14f, color: Int = EstiloS24.texto, bold: Boolean = false): TextView =
         TextView(this).apply {
-            text = s; textSize = tam; setTextColor(color)
-            if (negrita) setTypeface(null, Typeface.BOLD)
+            text = s
+            textSize = size
+            setTextColor(color)
+            includeFontPadding = true
+            if (bold) setTypeface(null, Typeface.BOLD)
         }
-    private fun bloque(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = EstiloS24.forma(this@ExplorarSQLiteS26Activity, Color.WHITE, 16,
-            EstiloS24.suave(EstiloS24.primario(this@ExplorarSQLiteS26Activity)))
-        setPadding(dp(15), dp(15), dp(15), dp(15))
+    private fun col(): LinearLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun row(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private fun card(padding: Int = 16): LinearLayout = col().apply {
+        background = EstiloS24.forma(this@ExplorarSQLiteS26Activity, Color.WHITE, 17)
+        setPadding(dp(padding), dp(padding), dp(padding), dp(padding))
         elevation = dp(2).toFloat()
     }
-    private fun agregar(b: LinearLayout) {
-        cuerpo.addView(b, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+    private fun addCard(view: View) {
+        cuerpo.addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
     }
-    private fun nombre(tabla: String) = tabla.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    private fun divider(): View = View(this).apply { setBackgroundColor(Color.rgb(231, 236, 245)) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         helper = BaseDatosS24Helper(this)
-        val color = EstiloS24.primario(this)
-        val raiz = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(EstiloS24.fondo)
+        val primary = EstiloS24.primario(this)
+        val onPrimary = EstiloS24.contraste(primary)
+        val root = col().apply { setBackgroundColor(EstiloS24.fondo) }
+        val header = row().apply {
+            setBackgroundColor(primary)
+            setPadding(dp(10), dp(12), dp(16), dp(14))
         }
-        val cabecera = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(color)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-        }
-        cabecera.addView(etiqueta("‹", 34f, EstiloS24.contraste(color), true).apply {
+        header.addView(txt("‹", 34f, onPrimary, true).apply {
             gravity = Gravity.CENTER
             contentDescription = "Volver a Mis datos"
             setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(dp(45), dp(48)))
-        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titles.addView(etiqueta(getString(R.string.tm20_nombre_app), 12f, EstiloS24.contraste(color)))
-        titles.addView(etiqueta("Explorar SQLite", 22f, EstiloS24.contraste(color), true))
-        cabecera.addView(titles)
-        raiz.addView(cabecera)
-        cuerpo = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(20))
+        }, LinearLayout.LayoutParams(dp(48), dp(50)))
+        val headerText = col().apply {
+            addView(txt(getString(R.string.tm20_nombre_app), 12f, onPrimary))
+            addView(txt("Explorar SQLite", 22f, onPrimary, true))
         }
-        val scroller = ScrollView(this)
-        scroller.addView(cuerpo)
-        raiz.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(raiz)
+        header.addView(headerText)
+        root.addView(header)
+        cuerpo = col().apply { setPadding(dp(16), dp(18), dp(16), dp(22)) }
+        root.addView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(cuerpo)
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
     }
 
     override fun onResume() {
@@ -73,83 +77,128 @@ class ExplorarSQLiteS26Activity : AppCompatActivity() {
 
     private fun mostrar() {
         cuerpo.removeAllViews()
-        val primario = EstiloS24.primario(this)
+        val primary = EstiloS24.primario(this)
+        val secondary = EstiloS24.secundario
         try {
-            val relacion = helper.relacion()
-            val tablas = listOf(relacion.padre, relacion.hija)
-            val cantidades = tablas.associateWith { t ->
-                helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM \"${helper.seguro(t)}\"", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
+            val relation = helper.relacion()
+            val tablas = listOf(relation.padre, relation.hija)
+            val database = helper.readableDatabase
+            val totals = tablas.associateWith { tabla ->
+                database.rawQuery("SELECT COUNT(*) FROM \"${helper.seguro(tabla)}\"", null).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
                 }
             }
-            cuerpo.addView(etiqueta("Tus registros, sin modificarlos", 16f, EstiloS24.texto, true).apply {
-                setPadding(0, 0, 0, dp(12))
+            val total = totals.values.sum()
+            cuerpo.addView(txt("Tus datos, de un vistazo", 19f, EstiloS24.texto, true))
+            cuerpo.addView(txt("Consulta la información guardada sin modificarla.", 13f, secondary).apply {
+                setPadding(0, dp(4), 0, dp(16))
             })
-            val resumen = bloque()
-            resumen.addView(etiqueta("Registros por tabla", 18f, EstiloS24.texto, true))
-            val maximo = (cantidades.values.maxOrNull() ?: 0).coerceAtLeast(1)
-            for (tabla in tablas) {
-                val fila = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(12), 0, 0)
-                }
-                fila.addView(etiqueta(nombre(tabla), 13f).apply { maxLines = 2 },
-                    LinearLayout.LayoutParams(dp(110), -2))
-                val carril = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setBackgroundColor(EstiloS24.suave(primario))
-                    minimumHeight = dp(17)
-                }
-                val n = cantidades[tabla] ?: 0
-                if (n > 0) {
-                    carril.addView(LinearLayout(this).apply { setBackgroundColor(primario) },
-                        LinearLayout.LayoutParams(0, dp(17), n.toFloat()))
-                }
-                carril.addView(LinearLayout(this),
-                    LinearLayout.LayoutParams(0, dp(17), (maximo - n).coerceAtLeast(0).toFloat()))
-                fila.addView(carril, LinearLayout.LayoutParams(0, dp(17), 1f))
-                fila.addView(etiqueta("  $n", 14f, primario, true))
-                resumen.addView(fila)
-            }
-            agregar(resumen)
-            val selector = bloque()
-            selector.addView(etiqueta("Selecciona una tabla", 17f, EstiloS24.texto, true))
+
+            // Resumen: dos tarjetas con cantidades y barras, sin gráficos ficticios.
+            val overview = card()
+            val overviewTitle = row()
+            overviewTitle.addView(txt("Resumen de la base", 17f, EstiloS24.texto, true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            overviewTitle.addView(txt("$total en total", 12f, primary, true))
+            overview.addView(overviewTitle)
+            val max = (totals.values.maxOrNull() ?: 0).coerceAtLeast(1)
             for (t in tablas) {
-                val fila = etiqueta("${nombre(t)}   (${cantidades[t] ?: 0} registros)   ›", 15f, primario, true).apply {
-                    setPadding(0, dp(14), 0, dp(8))
+                val line = row().apply { setPadding(0, dp(14), 0, dp(5)) }
+                line.addView(txt(nombre(t), 13f, EstiloS24.texto, true), LinearLayout.LayoutParams(0, -2, 1f))
+                line.addView(txt("${totals[t] ?: 0} registros", 12f, secondary))
+                overview.addView(line)
+                val track = row().apply {
+                    minimumHeight = dp(10)
+                    background = EstiloS24.forma(this@ExplorarSQLiteS26Activity, EstiloS24.suave(primary), 6)
+                }
+                val value = totals[t] ?: 0
+                if (value > 0) track.addView(View(this).apply {
+                    background = EstiloS24.forma(this@ExplorarSQLiteS26Activity, primary, 6)
+                }, LinearLayout.LayoutParams(0, dp(10), value.toFloat()))
+                track.addView(View(this), LinearLayout.LayoutParams(0, dp(10), (max - value).toFloat()))
+                overview.addView(track, LinearLayout.LayoutParams(-1, dp(10)))
+            }
+            addCard(overview)
+
+            // Selector de tablas: controles de aspecto táctil y estado seleccionado.
+            val selected = tablaActual?.takeIf { it in tablas } ?: relation.padre
+            val selector = card()
+            selector.addView(txt("Selecciona una tabla", 17f, EstiloS24.texto, true))
+            selector.addView(txt("Elige cuál deseas consultar.", 12f, secondary).apply {
+                setPadding(0, dp(4), 0, dp(12))
+            })
+            for (t in tablas) {
+                val active = t == selected
+                val item = row().apply {
+                    background = EstiloS24.forma(this@ExplorarSQLiteS26Activity,
+                        if (active) EstiloS24.suave(primary) else Color.rgb(247, 249, 252), 12,
+                        if (active) primary else Color.rgb(227, 233, 241))
+                    setPadding(dp(13), dp(13), dp(12), dp(13))
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = "Consultar tabla ${nombre(t)}"
                     setOnClickListener { tablaActual = t; mostrar() }
-                    isClickable = true; isFocusable = true
                 }
-                selector.addView(fila)
+                val label = col()
+                label.addView(txt(nombre(t), 15f, EstiloS24.texto, true))
+                label.addView(txt("${totals[t] ?: 0} registros", 12f, secondary))
+                item.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                item.addView(txt(if (active) "✓" else "›", 22f, primary, true))
+                selector.addView(item, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
             }
-            agregar(selector)
-            val seleccionada = tablaActual?.takeIf { it in tablas } ?: relacion.padre
-            val registros = helper.registros(seleccionada)
-            val columnas = helper.columnas(seleccionada)
-            val detalle = bloque()
-            detalle.addView(etiqueta(nombre(seleccionada), 19f, EstiloS24.texto, true))
-            detalle.addView(etiqueta(columnas.joinToString(" · ") { it.nombre + ": " + it.tipo },
-                12f, EstiloS24.secundario).apply { setPadding(0, dp(8), 0, dp(8)) })
-            if (registros.isEmpty()) {
-                detalle.addView(etiqueta("Sin registros. Abre el CRUD de esta tabla para añadir uno.", 14f))
+            addCard(selector)
+
+            // Registros: tarjetas independientes con nombres de columna y valores legibles.
+            val records = helper.registros(selected)
+            val columns = helper.columnas(selected)
+            val detail = card()
+            val header = row()
+            header.addView(txt(nombre(selected), 19f, EstiloS24.texto, true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            header.addView(txt("${records.size} registros", 12f, primary, true))
+            detail.addView(header)
+            detail.addView(txt("${columns.size} campos · Solo lectura", 12f, secondary).apply {
+                setPadding(0, dp(5), 0, dp(14))
+            })
+            if (records.isEmpty()) {
+                val empty = txt("Todavía no hay registros en esta tabla. Agrega uno desde su CRUD.", 14f, secondary)
+                empty.setPadding(dp(12), dp(14), dp(12), dp(14))
+                empty.background = EstiloS24.forma(this, EstiloS24.fondo, 12)
+                detail.addView(empty)
             } else {
-                for (registro in registros.take(40)) {
-                    val texto = columnas.joinToString("\n") { col ->
-                        "${col.nombre}: ${registro[col.nombre] ?: "NULL"}"
-                    }
-                    detalle.addView(etiqueta(texto, 14f).apply {
-                        setPadding(dp(10), dp(10), dp(10), dp(10))
+                for ((index, record) in records.take(40).withIndex()) {
+                    val item = col().apply {
                         background = EstiloS24.forma(this@ExplorarSQLiteS26Activity,
-                            EstiloS24.fondo, 10)
-                    }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+                            Color.rgb(247, 249, 253), 12, Color.rgb(231, 236, 245))
+                        setPadding(dp(13), dp(12), dp(13), dp(12))
+                    }
+                    item.addView(txt("REGISTRO ${index + 1}", 11f, primary, true).apply {
+                        letterSpacing = 0.07f
+                        setPadding(0, 0, 0, dp(8))
+                    })
+                    for ((i, column) in columns.withIndex()) {
+                        val field = row().apply { setPadding(0, dp(4), 0, dp(4)) }
+                        field.addView(txt(nombre(column.nombre), 12f, secondary),
+                            LinearLayout.LayoutParams(dp(104), -2))
+                        field.addView(txt(record[column.nombre]?.toString() ?: "—", 14f,
+                            EstiloS24.texto, i == 0), LinearLayout.LayoutParams(0, -2, 1f))
+                        item.addView(field)
+                    }
+                    detail.addView(item, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
                 }
-                if (registros.size > 40) detalle.addView(etiqueta(
-                    "Se muestran los primeros 40 de ${registros.size} registros.", 12f, EstiloS24.secundario))
+                if (records.size > 40) detail.addView(txt(
+                    "Se muestran 40 de ${records.size} registros.", 12f, secondary))
             }
-            agregar(detalle)
-            cuerpo.addView(etiqueta("Solo lectura · Base: taskmaster_s24.db", 12f, EstiloS24.secundario))
+            addCard(detail)
+            cuerpo.addView(txt("SQLite · taskmaster_s24.db · Consulta de solo lectura", 11f, secondary).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, dp(4))
+            })
         } catch (e: Exception) {
-            cuerpo.addView(etiqueta("No fue posible consultar SQLite: ${e.message ?: "Error desconocido"}", 15f))
+            val problem = card()
+            problem.addView(txt("No fue posible consultar SQLite", 17f, EstiloS24.texto, true))
+            problem.addView(txt(e.message ?: "Error desconocido", 13f, secondary))
+            addCard(problem)
         }
     }
 }
