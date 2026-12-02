@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="S27.ActivityTransitions">
+        <item name="android:activityOpenEnterAnimation">@anim/s27_entrar</item>
+        <item name="android:activityOpenExitAnimation">@anim/s27_salir</item>
+        <item name="android:activityCloseEnterAnimation">@anim/s27_volver_entrar</item>
+        <item name="android:activityCloseExitAnimation">@anim/s27_volver_salir</item>
+    </style>
+</resources>
